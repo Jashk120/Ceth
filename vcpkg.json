@@ -1,0 +1,16 @@
+{
+  "name": "ceth",
+  "version-string": "0.1.0",
+  "description": "Learning Ethereum execution client (C++23 skeleton)",
+  "dependencies": [
+    "gtest",
+    "intx",
+    {
+      "name": "secp256k1",
+      "features": [
+        "recovery"
+      ]
+    }
+  ],
+  "builtin-baseline": "4a8137c3f270e790e83bf168ca4e7ddd3833e27e"
+}
