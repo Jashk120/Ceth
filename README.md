@@ -1,4 +1,4 @@
-# CETH (pronounced "cythe")
+# CETH (pronounced "cy-eth")
 
 A C++23 learning project: a from-scratch Ethereum execution client, built
 incrementally. This repository currently contains **only the build skeleton**
