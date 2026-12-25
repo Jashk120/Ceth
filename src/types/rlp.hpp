@@ -4,20 +4,17 @@
 #include <expected>
 #include <span>
 #include <vector>
+#include <variant>
 
-namespace ceth::rlp {
+namespace rlp {
 
-/// Error type for RLP encoding/decoding. Filled in as the implementation lands.
-enum class Error {
-  kNotImplemented,
-  kInvalidInput,
+using Bytes = std::vector<std::uint8_t>;
+struct Item {
+    std::variant<Bytes, std::vector<Item>> value;
 };
+enum class DecodeError { InputTooShort, NonCanonical, TrailingBytes, TooDeep};
 
-/// Encodes a byte string as an RLP string item.
-///
-/// Stub only — returns std::unexpected(Error::kNotImplemented).
-/// The "dog" test in tests/rlp_test.cpp is DISABLED_ until this is real.
-[[nodiscard]] auto encode_string(std::span<const std::uint8_t> data)
-    -> std::expected<std::vector<std::uint8_t>, Error>;
+Bytes encode(const Item& Item);
 
-} // namespace ceth::rlp
+std::expected<Item, DecodeError> decode (std::span<const std::uint8_t> input);
+} // namespace rlp
