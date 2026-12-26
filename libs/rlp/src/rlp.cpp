@@ -55,6 +55,65 @@ namespace {
             be.end()
         );
     }
+    constexpr std::size_t kMaxDepth = 64;
+    
+    std::expected<std::size_t, DecodeError> read_long_length(
+        std::span<const std::uint8_t>& in, std::size_t count) {
+    
+        if (count > in.size()) return std::unexpected(DecodeError::InputTooShort);
+        if (in[0] == 0) return std::unexpected(DecodeError::NonCanonical);
+
+        // A length wider than size_t cannot fit in the input buffer. The
+        // canonical check above guarantees in[0] != 0, so any extra leading
+        // byte makes the value >= 2^(8 * sizeof(size_t)) > SIZE_MAX.
+        if (count > sizeof(std::size_t)) {
+            return std::unexpected(DecodeError::InputTooShort);
+        }
+
+        std::size_t len = 0;  // count is at most sizeof(size_t) here
+        for (const auto byte : in.first(count)) len = (len << 8) | byte;
+        in = in.subspan(count);
+    
+        if (len <= 55) return std::unexpected(DecodeError::NonCanonical);
+        return len;
+    }
+    
+    std::expected<Item, DecodeError> decode_one(
+        std::span<const std::uint8_t>& in, std::size_t depth) {
+        if (depth > kMaxDepth) return std::unexpected(DecodeError::TooDeep);
+        if (in.empty()) return std::unexpected(DecodeError::InputTooShort);
+    
+        const std::uint8_t prefix = in[0];
+        in = in.subspan(1);
+        if (prefix <= 0x7f) return Item{Bytes{prefix}};
+    
+        const bool is_list = prefix >= 0xc0;
+        auto len = static_cast<std::size_t>(prefix - (is_list ? 0xc0 : 0x80));
+        if (len > 55) {
+            const auto long_len = read_long_length(in, len - 55);
+            if (!long_len) return std::unexpected(long_len.error());
+            len = *long_len;
+        }
+        if (len > in.size()) return std::unexpected(DecodeError::InputTooShort);
+    
+        auto payload = in.first(len);
+        in = in.subspan(len);
+    
+        if (!is_list) {
+            if (len == 1 && payload[0] < 0x80) {
+                return std::unexpected(DecodeError::NonCanonical);
+            }
+            return Item{Bytes(payload.begin(), payload.end())};
+        }
+    
+        std::vector<Item> children;
+        while (!payload.empty()) {
+            auto child = decode_one(payload, depth + 1);
+            if (!child) return std::unexpected(child.error());
+            children.push_back(std::move(*child));
+        }
+        return Item{std::move(children)};
+    }
 } // namespace
 
 // Encodes an Item into RLP bytes.
@@ -94,66 +153,16 @@ Bytes encode(const Item& item) {
     return out;
 }
 
-constexpr std::size_t kMaxDepth = 64;
 
-std::expected<std::size_t, DecodeError> read_long_length(
-    std::span<const std::uint8_t>& in, std::size_t count) {
-        
-    if (count > in.size()) return std::unexpected(DecodeError::InputTooShort);
-    if (in[0] == 0) return std::unexpected(DecodeError::NonCanonical);
 
-    std::size_t len = 0;  // count is at most 8, so this fits on 64-bit
-    for (const auto byte : in.first(count)) len = (len << 8) | byte;
-    in = in.subspan(count);
-
-    if (len <= 55) return std::unexpected(DecodeError::NonCanonical);
-    return len;
-}
-
-std::expected<Item, DecodeError> decode_one(
-    std::span<const std::uint8_t>& in, std::size_t depth) {
-    if (depth > kMaxDepth) return std::unexpected(DecodeError::TooDeep);
-    if (in.empty()) return std::unexpected(DecodeError::InputTooShort);
-
-    const std::uint8_t prefix = in[0];
-    in = in.subspan(1);
-    if (prefix <= 0x7f) return Item{Bytes{prefix}};
-
-    const bool is_list = prefix >= 0xc0;
-    auto len = static_cast<std::size_t>(prefix - (is_list ? 0xc0 : 0x80));
-    if (len > 55) {
-        const auto long_len = read_long_length(in, len - 55);
-        if (!long_len) return std::unexpected(long_len.error());
-        len = *long_len;
-    }
-    if (len > in.size()) return std::unexpected(DecodeError::InputTooShort);
-
-    auto payload = in.first(len);
-    in = in.subspan(len);
-
-    if (!is_list) {
-        if (len == 1 && payload[0] < 0x80) {
-            return std::unexpected(DecodeError::NonCanonical);
-        }
-        return Item{Bytes(payload.begin(), payload.end())};
-    }
-
-    std::vector<Item> children;
-    while (!payload.empty()) {
-        auto child = decode_one(payload, depth + 1);
-        if (!child) return std::unexpected(child.error());
-        children.push_back(std::move(*child));
-    }
-    return Item{std::move(children)};
-}
 
 std::expected<Item, DecodeError> decode(std::span<const std::uint8_t> input) {
     auto item = decode_one(input, 0);
     if (item && !input.empty()) {
         return std::unexpected(DecodeError::TrailingBytes);
     }
-   
-    
+
+
     return item;
 }
 } // namespace rlp
