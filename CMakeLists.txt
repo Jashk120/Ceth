@@ -4,8 +4,8 @@
 # the workspace layout, all in one. CMake is generator-driven: you configure
 # once (pick a preset, which chooses compiler flags / build type / vcpkg
 # toolchain), then `cmake --build` just runs the generated build files.
-# Targets declared here (libraries, executables) are the equivalent of
-# Cargo package/bin/lib targets; `target_link_libraries` is the `dependencies`
+# Targets declared here (libraries, executables) are the equivalent of Cargo
+# package/bin/lib targets; `target_link_libraries` is the `dependencies`
 # list, resolved by find_package() against what vcpkg installed.
 
 cmake_minimum_required(VERSION 3.25)
@@ -26,6 +26,14 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(CTest) # defines BUILD_TESTING (default ON) and enables `ctest`
+
+# Strict warnings for our targets only, never vcpkg/FetchContent dependencies.
+function(ceth_apply_warnings target)
+  target_compile_options(${target} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast>
+    $<$<COMPILE_LANG_AND_ID:CXX,Clang>:-Wconditional-uninitialized -Werror>
+  )
+endfunction()
 
 # --- Dependencies -----------------------------------------------------------
 find_package(GTest REQUIRED)
@@ -48,24 +56,27 @@ set(ETHASH_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(ethash)
 
 # --- Our code ---------------------------------------------------------------
-add_library(ceth_types src/types/rlp.cpp)
-target_include_directories(ceth_types PUBLIC src)
-# Strict warnings apply to our targets only, never to vcpkg/FetchContent deps.
-target_compile_options(ceth_types PRIVATE
-  $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast>
-  $<$<COMPILE_LANG_AND_ID:CXX,Clang>:-Wconditional-uninitialized -Werror>
-)
+add_subdirectory(libs/rlp)
 
 # A tiny executable so there is always something runnable in the skeleton.
 # It prints std::print/std::expected working — a toolchain smoke check,
 # not client logic.
 add_executable(ceth src/main.cpp)
-target_compile_options(ceth PRIVATE
-  $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast>
-  $<$<COMPILE_LANG_AND_ID:CXX,Clang>:-Wconditional-uninitialized -Werror>
-)
-target_link_libraries(ceth PRIVATE ceth_types)
+ceth_apply_warnings(ceth)
+target_link_libraries(ceth PRIVATE rlp)
 
 if(BUILD_TESTING)
-  add_subdirectory(tests)
+  include(GoogleTest)
+
+  # Project-level smoke test: one check per external dependency.
+  add_executable(smoke_deps_test tools/smoke_deps_test.cpp)
+  ceth_apply_warnings(smoke_deps_test)
+  target_link_libraries(smoke_deps_test PRIVATE
+    GTest::gtest_main
+    intx::intx
+    libsecp256k1::secp256k1
+    ethash::keccak
+    rlp
+  )
+  gtest_discover_tests(smoke_deps_test)
 endif()

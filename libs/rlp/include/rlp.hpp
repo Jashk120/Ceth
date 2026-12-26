@@ -3,8 +3,8 @@
 #include <cstdint>
 #include <expected>
 #include <span>
-#include <vector>
 #include <variant>
+#include <vector>
 
 namespace rlp {
 
@@ -12,9 +12,9 @@ using Bytes = std::vector<std::uint8_t>;
 struct Item {
     std::variant<Bytes, std::vector<Item>> value;
 };
-enum class DecodeError { InputTooShort, NonCanonical, TrailingBytes, TooDeep};
+enum class DecodeError { InputTooShort, NonCanonical, TrailingBytes, TooDeep };
 
-Bytes encode(const Item& Item);
+Bytes encode(const Item& item);
 
-std::expected<Item, DecodeError> decode (std::span<const std::uint8_t> input);
+std::expected<Item, DecodeError> decode(std::span<const std::uint8_t> input);
 } // namespace rlp

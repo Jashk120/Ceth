@@ -1,7 +1,8 @@
 # `append_header` — notes
 
-Detailed walkthrough of `append_header` in [`rlp.cpp`](./rlp.cpp). The code
-itself carries only short comments; the full trace lives here.
+Detailed walkthrough of `append_header` in
+[`rlp.cpp`](../src/rlp.cpp). The code itself carries only short comments;
+the full trace lives here.
 
 ## Purpose
 

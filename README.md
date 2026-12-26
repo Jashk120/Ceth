@@ -1,9 +1,9 @@
 # CETH (pronounced "cy-eth")
 
 A C++23 learning project: a from-scratch Ethereum execution client, built
-incrementally. This repository currently contains **only the build skeleton**
-— no client logic yet. `src/types/rlp.hpp` / `rlp.cpp` are stubs; the RLP
-test is `DISABLED_` until implemented.
+incrementally. This repository currently contains the build skeleton and a
+standalone RLP library (`libs/rlp`, `encode` implemented, `decode` next) —
+no client logic yet.
 
 ## Toolchain (verified on this machine, 2026-12-24)
 
@@ -85,13 +85,16 @@ cmake --preset debug && cmake --build --preset debug && ctest --preset debug
 ## Layout
 
 ```
-CMakeLists.txt          top-level project: deps, our library + exe, warnings
+CMakeLists.txt          top-level project: deps, shared warning flags, exe, smoke test
 CMakePresets.json       debug/release configure+build+test presets
 vcpkg.json              manifest deps + pinned builtin-baseline
-src/types/rlp.hpp| .cpp RLP stub (encode_string → kNotImplemented)
+libs/rlp/CMakeLists.txt RLP library target (rlp) + its tests
+libs/rlp/include/rlp.hpp  public RLP API (Item, encode, decode)
+libs/rlp/src/rlp.cpp    RLP implementation
+libs/rlp/tests/rlp_test.cpp    RLP unit tests (co-located with the library)
+libs/rlp/docs/rlp-notes.md     append_header implementation walkthrough
 src/main.cpp            skeleton entry point (std::print/expected smoke)
-tests/smoke_deps_test.cpp one passing test per dependency (links + API)
-tests/rlp_test.cpp      DISABLED_ test: RLP("dog") == 0x83 'd' 'o' 'g'
+tools/smoke_deps_test.cpp one passing test per dependency (links + API)
 .clang-format           Google style, 100 cols, C++23
 .clang-tidy             broad checks, noisy families disabled
 ```
@@ -106,7 +109,8 @@ tests/rlp_test.cpp      DISABLED_ test: RLP("dog") == 0x83 'd' 'o' 'g'
   manifest (`vcpkg.json` + `vcpkg-configuration.json` baseline) is its
   `Cargo.lock`-equivalent pinning.
 - `add_library` / `add_executable` ≈ `lib.rs` / `main.rs` targets.
-  `target_include_directories(ceth_types PUBLIC src)` makes `#include
-  "types/rlp.hpp"` (not `"src/types/rlp.hpp"`) work in our code.
+  `target_include_directories(rlp PUBLIC libs/rlp/include)` makes
+  `#include <rlp.hpp>` work in our code and tests; the include name is
+  the public boundary, not a source-relative path.
 - Strict warnings (`-Wall -Wextra -Wpedantic …`) are attached **only to our
   targets** in CMake — vcpkg/FetchContent code is never compiled with them.
