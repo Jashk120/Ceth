@@ -1,6 +1,8 @@
-// One smoke test per dependency, proving each links and its basic API works.
-// Add client logic elsewhere; keep this file as the "did the toolchain break?"
-// canary.
+/// @file smoke_deps_test.cpp
+/// @brief One smoke test per dependency, proving each links and its basic API works.
+///
+/// Add client logic elsewhere; keep this file as the "did the toolchain
+/// break?" canary.
 
 #include <array>
 #include <cstdint>

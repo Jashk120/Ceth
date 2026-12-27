@@ -92,7 +92,6 @@ libs/rlp/CMakeLists.txt RLP library target (rlp) + its tests
 libs/rlp/include/rlp.hpp  public RLP API (Item, encode, decode)
 libs/rlp/src/rlp.cpp    RLP implementation
 libs/rlp/tests/rlp_test.cpp    RLP unit tests (co-located with the library)
-libs/rlp/docs/rlp-notes.md     append_header implementation walkthrough
 src/main.cpp            skeleton entry point (std::print/expected smoke)
 tools/smoke_deps_test.cpp one passing test per dependency (links + API)
 .clang-format           Google style, 100 cols, C++23

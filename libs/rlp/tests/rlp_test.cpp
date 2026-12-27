@@ -1,3 +1,6 @@
+/// @file rlp_test.cpp
+/// @brief Unit tests for the RLP encoder.
+
 #include <gtest/gtest.h>
 #include "rlp.hpp"
 

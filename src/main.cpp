@@ -1,5 +1,9 @@
-// Skeleton entry point. No client logic yet — this only proves the
-// toolchain (C++23 std::print + std::expected) works end to end.
+/// @file main.cpp
+/// @brief Skeleton entry point: verifies the C++23 toolchain works end to end.
+///
+/// No client logic yet — this only proves std::print and std::expected
+/// compile, link, and run.
+
 #include <expected>
 #include <print>
 #include <string>
