@@ -14,4 +14,13 @@ if(BUILD_TESTING)
   ceth_apply_warnings(rlp_test)
   target_link_libraries(rlp_test PRIVATE GTest::gtest_main rlp)
   gtest_discover_tests(rlp_test)
+
+  # libFuzzer harness: Clang-only, since GCC has no -fsanitize=fuzzer.
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_executable(rlp_fuzz tests/rlp_fuzz.cpp)
+    ceth_apply_warnings(rlp_fuzz)
+    target_compile_options(rlp_fuzz PRIVATE -fsanitize=fuzzer)
+    target_link_options(rlp_fuzz PRIVATE -fsanitize=fuzzer)
+    target_link_libraries(rlp_fuzz PRIVATE rlp)
+  endif()
 endif()
