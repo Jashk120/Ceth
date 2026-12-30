@@ -6,7 +6,9 @@
 #include <rlp.hpp>
 #include <tx.hpp>
 
+#include <cstddef>
 #include <stdexcept>
+#include <utility>
 
 namespace tx {
 
@@ -60,6 +62,83 @@ namespace tx {
             }
 
             return rlp::Item{std::move(entries)};
+        }
+
+        /*
+         * @brief Convert an integer to its minimal big-endian bytes.
+         *
+         * RLP encodes integers with no leading zero bytes, and encodes
+         * zero as the empty byte string.
+         *
+         * @param value Integer to convert.
+         * @return Minimal big-endian bytes (empty for zero).
+         */
+        rlp::Bytes minimal_be(U256 value) {
+            std::uint8_t big_endian[32];
+
+            intx::be::store(big_endian, value); // writing the binary representation of value into the big_endian array.
+
+            // Drop leading zero bytes; zero becomes the empty string.
+            std::size_t start = 0;
+
+            while (start < sizeof(big_endian) && big_endian[start] == 0) {
+                ++start;
+            }
+
+            return rlp::Bytes(
+                big_endian + start, //skip the 0 bytes
+                big_endian + sizeof(big_endian) //till the last byte of big_endian.
+            );
+        }
+
+        /*
+         * @brief Encode a recipient field (`TxKind`).
+         *
+         * Contract creation (nullopt address) encodes as the empty byte
+         * string; a call encodes as the 20-byte address.
+         *
+         * @param to Recipient to encode.
+         * @return RLP item for the `to` field.
+         */
+        rlp::Item encode_to(const TxKind& to) {
+            if (to.is_create()) {
+                return rlp::Item{rlp::Bytes{}};
+            }
+
+            const auto& address = *to.address;
+
+            return rlp::Item{rlp::Bytes(address.begin(), address.end())};
+        }
+
+        /*
+         * @brief Encode a signed EIP-2930 payload list.
+         *
+         * Wire order is `[chain_id, nonce, gas_price, gas_limit, to, value,
+         * input, access_list, y_parity, r, s]` (EIP-2930). The 0x01 type
+         * byte is added by the envelope layer, not here.
+         *
+         * @param signed_tx Signed EIP-2930 transaction.
+         * @return RLP list item for the signed payload.
+         */
+        rlp::Item encode_eip2930(const Signed<TxEip2930>& signed_tx) {
+            const auto& t = signed_tx.tx;
+            const auto& sig = signed_tx.signature;
+
+            std::vector<rlp::Item> fields;
+
+            fields.push_back(rlp::Item{minimal_be(U256{t.chain_id})});
+            fields.push_back(rlp::Item{minimal_be(U256{t.nonce})});
+            fields.push_back(rlp::Item{minimal_be(t.gas_price)});
+            fields.push_back(rlp::Item{minimal_be(U256{t.gas_limit})});
+            fields.push_back(encode_to(t.to));
+            fields.push_back(rlp::Item{minimal_be(t.value)});
+            fields.push_back(rlp::Item{t.input});
+            fields.push_back(encode_access_list(t.access_list));
+            fields.push_back(rlp::Item{minimal_be(U256{sig.y_parity ? 1 : 0})});
+            fields.push_back(rlp::Item{minimal_be(sig.r)});
+            fields.push_back(rlp::Item{minimal_be(sig.s)});
+
+            return rlp::Item{std::move(fields)};
         }
 
         /*
