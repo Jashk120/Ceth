@@ -168,8 +168,23 @@ namespace tx {
                 [](const Signed<TxLegacy>&) -> Bytes {
                     throw std::logic_error("legacy transaction encoding not implemented yet");
                 },
-                [](const Signed<TxEip2930>&) -> Bytes {
-                    throw std::logic_error("EIP-2930 transaction encoding not implemented yet");
+                [](const Signed<TxEip2930>& signed_tx) -> Bytes {
+                    // RLP-encode the signed payload list:
+                    // [chain_id, nonce, gas_price, gas_limit, to, value, input,
+                    //  access_list, y_parity, r, s].
+                    const Bytes payload = rlp::encode(encode_eip2930(signed_tx));
+
+                    // EIP-2718 envelope: the raw type byte (0x01) comes before
+                    // the RLP list and is not part of the RLP encoding itself.
+                    Bytes out;
+
+                    // Size the buffer up front so the type byte is written
+                    // first and the payload appended without shifting bytes.
+                    out.reserve(payload.size() + 1);
+                    out.push_back(static_cast<std::uint8_t>(TxType::Eip2930));
+                    out.insert(out.end(), payload.begin(), payload.end());
+
+                    return out;
                 },
                 [](const Signed<TxEip1559>&) -> Bytes {
                     throw std::logic_error("EIP-1559 transaction encoding not implemented yet");
