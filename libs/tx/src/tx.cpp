@@ -6,6 +6,8 @@
 #include <rlp.hpp>
 #include <tx.hpp>
 
+#include <stdexcept>
+
 namespace tx {
 
     namespace {
@@ -60,6 +62,17 @@ namespace tx {
             return rlp::Item{std::move(entries)};
         }
 
+        /*
+         * @brief Combine per-type lambdas into one visitor for std::visit.
+         */
+        template <class... Fs>
+        struct overloaded : Fs... {
+            using Fs::operator()...;
+        };
+
+        template <class... Fs>
+        overloaded(Fs...) -> overloaded<Fs...>;
+
     } // anonymous namespace
 
     /*
@@ -69,7 +82,28 @@ namespace tx {
      *         are a type byte followed by the RLP payload list.
      */
     Bytes encode_transaction(const TransactionSigned& tx) {
-        // Main transaction encoder
+        // Dispatch on the envelope variant; each transaction type gets its
+        // own arm so encoders can be filled in one type at a time.
+        return std::visit(
+            overloaded{
+                [](const Signed<TxLegacy>&) -> Bytes {
+                    throw std::logic_error("legacy transaction encoding not implemented yet");
+                },
+                [](const Signed<TxEip2930>&) -> Bytes {
+                    throw std::logic_error("EIP-2930 transaction encoding not implemented yet");
+                },
+                [](const Signed<TxEip1559>&) -> Bytes {
+                    throw std::logic_error("EIP-1559 transaction encoding not implemented yet");
+                },
+                [](const Signed<TxEip4844>&) -> Bytes {
+                    throw std::logic_error("EIP-4844 transaction encoding not implemented yet");
+                },
+                [](const Signed<TxEip7702>&) -> Bytes {
+                    throw std::logic_error("EIP-7702 transaction encoding not implemented yet");
+                },
+            },
+            tx
+        );
     }
 
 } // namespace tx
