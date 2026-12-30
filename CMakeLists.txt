@@ -57,6 +57,7 @@ FetchContent_MakeAvailable(ethash)
 
 # --- Our code ---------------------------------------------------------------
 add_subdirectory(libs/rlp)
+add_subdirectory(libs/tx)
 
 # A tiny executable so there is always something runnable in the skeleton.
 # It prints std::print/std::expected working — a toolchain smoke check,
