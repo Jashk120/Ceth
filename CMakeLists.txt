@@ -58,6 +58,7 @@ FetchContent_MakeAvailable(ethash)
 # --- Our code ---------------------------------------------------------------
 add_subdirectory(libs/primitives)
 add_subdirectory(libs/rlp)
+add_subdirectory(libs/crypto)
 add_subdirectory(libs/tx)
 
 # A tiny executable so there is always something runnable in the skeleton.
