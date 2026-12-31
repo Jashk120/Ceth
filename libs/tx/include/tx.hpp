@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -16,17 +15,17 @@
 #include <variant>
 #include <vector>
 
-#include <intx/intx.hpp>
+#include <primitives.hpp>
 
 namespace tx {
 
-using U256 = intx::uint256;
-using U64 = std::uint64_t;
-using U8 = std::uint8_t;
+using primitives::U256;
+using primitives::U64;
+using primitives::U8;
 
-using Bytes = std::vector<std::uint8_t>;
-using Bytes32 = std::array<std::uint8_t, 32>;
-using Address = std::array<std::uint8_t, 20>;
+using primitives::Bytes;
+using primitives::Bytes32;
+using primitives::Address;
 using VersionedHash = Bytes32;
 
 /// EIP-2718 type byte. Legacy has no byte on the wire; 0x00 is conventional.

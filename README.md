@@ -4,6 +4,8 @@ A from-scratch Ethereum execution client in C++23, built incrementally as a
 learning project. No client logic yet — the repository currently contains the
 build setup and the first standalone libraries:
 
+- **Primitives** (`libs/primitives`) — shared value aliases (`Bytes`,
+  `Bytes32`, `Address`, `U256`) used across libraries.
 - **RLP** (`libs/rlp`) — canonical Recursive Length Prefix encoding and
   decoding, fully unit-tested (including a Clang-only libFuzzer harness).
 - **Transactions** (`libs/tx`) — EIP-2718 transaction envelope types for the
@@ -63,6 +65,7 @@ this project's targets, never to dependencies.
 CMakeLists.txt                 top-level project: deps, warnings, exe, smoke test
 CMakePresets.json              debug/release configure+build+test presets
 vcpkg.json                     manifest dependencies + pinned baseline
+libs/primitives/               shared primitive value aliases (header-only)
 libs/rlp/                      RLP library (include/, src/, tests/)
 libs/tx/                       transaction types + codec (include/, src/, tests/)
 src/main.cpp                   entry point

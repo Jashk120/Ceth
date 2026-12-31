@@ -7,6 +7,7 @@ target_include_directories(tx
 target_compile_features(tx PUBLIC cxx_std_23)
 target_link_libraries(tx
   PUBLIC
+    primitives
     intx::intx
   PRIVATE
     rlp

@@ -56,6 +56,7 @@ set(ETHASH_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(ethash)
 
 # --- Our code ---------------------------------------------------------------
+add_subdirectory(libs/primitives)
 add_subdirectory(libs/rlp)
 add_subdirectory(libs/tx)
 
