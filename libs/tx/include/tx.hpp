@@ -46,6 +46,13 @@ enum class DecodeError {
     Overflow,
 };
 
+/// Error conditions reported by recover_sender().
+enum class SignatureError {
+    InvalidSignature, ///< r is zero or out of range, or s is zero.
+    HighS,            ///< s exceeds the secp256k1 order / 2 (EIP-2 low-s).
+    RecoveryFailed,   ///< No public key could be recovered.
+};
+
 /// Recipient: nullopt address means contract creation.
 struct TxKind {
     std::optional<Address> address;
@@ -190,6 +197,8 @@ using TxEnvelope = TransactionSigned;
 /// - legacy: whole input is an RLP list (first byte 0xc0..0xfe)
 /// - typed:  first byte 0x01..0x04, followed by the RLP payload list
 ///           (no outer RLP string wrapper)
+/// Throws std::logic_error for recognized types whose decoder is not
+/// implemented yet (legacy, 0x02, 0x03, 0x04).
 std::expected<TransactionSigned, DecodeError> decode_transaction(
     std::span<const std::uint8_t> raw);
 
@@ -197,5 +206,19 @@ std::expected<TransactionSigned, DecodeError> decode_transaction(
 /// - legacy: RLP list (no type byte)
 /// - typed:  type byte + RLP payload list
 Bytes encode_transaction(const TransactionSigned& tx);
+
+/// Compute the EIP-2930 signing hash:
+/// keccak256(0x01 || rlp([chain_id, nonce, gas_price, gas_limit, to, value,
+/// input, access_list])).
+/// @param tx Unsigned EIP-2930 payload.
+/// @return 32-byte digest.
+Bytes32 signing_hash(const TxEip2930& tx);
+
+/// Recover the sender address from a signed EIP-2930 transaction.
+/// Enforces scalar range and EIP-2 low-s before secp256k1 recovery.
+/// @param signed_tx Signed transaction.
+/// @return 20-byte sender address, or a SignatureError.
+std::expected<Address, SignatureError> recover_sender(
+    const Signed<TxEip2930>& signed_tx);
 
 } // namespace tx

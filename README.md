@@ -6,12 +6,15 @@ build setup and the first standalone libraries:
 
 - **Primitives** (`libs/primitives`) — shared value aliases (`Bytes`,
   `Bytes32`, `Address`, `U256`) used across libraries.
+- **Crypto** (`libs/crypto`) — Keccak-256 and secp256k1 recoverable-signature
+  address recovery (EIP-2 low-s enforced).
 - **RLP** (`libs/rlp`) — canonical Recursive Length Prefix encoding and
   decoding, fully unit-tested (including a Clang-only libFuzzer harness).
 - **Transactions** (`libs/tx`) — EIP-2718 transaction envelope types for the
   Amsterdam-era types (legacy, 0x01 access list, 0x02 dynamic fee, 0x03 blob,
-  0x04 code delegation). In progress: EIP-2930 encoding is implemented and
-  tested; the other types and decoding are still to come.
+  0x04 code delegation). In progress: EIP-2930 encoding, decoding, signing
+  hash and sender recovery are implemented and tested; the other types are
+  still to come.
 
 Planned modules, roughly in build order: crypto (secp256k1 + Keccak-256
 signing/recovery), state (account/storage view with journaling for reverts),
@@ -67,6 +70,7 @@ CMakePresets.json              debug/release configure+build+test presets
 vcpkg.json                     manifest dependencies + pinned baseline
 libs/primitives/               shared primitive value aliases (header-only)
 libs/rlp/                      RLP library (include/, src/, tests/)
+libs/crypto/                   Keccak-256 + secp256k1 recovery (include/, src/, tests/)
 libs/tx/                       transaction types + codec (include/, src/, tests/)
 src/main.cpp                   entry point
 tools/smoke_deps_test.cpp      one test per external dependency

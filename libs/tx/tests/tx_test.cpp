@@ -8,6 +8,9 @@
 
 #include "tx.hpp"
 
+#include <secp256k1.h>
+#include <secp256k1_recovery.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -192,6 +195,109 @@ AccessList parse_access_list(std::string_view token) {
         entry_start = entry_end + 1;
     }
     return list;
+}
+
+/// @brief Decode a 32-byte hex string into a Bytes32.
+Bytes32 bytes32_from_hex(std::string_view hex) {
+    const Bytes bytes = from_hex(hex);
+    EXPECT_EQ(bytes.size(), 32u) << "expected 32-byte value: " << hex;
+    Bytes32 out{};
+    if (bytes.size() == 32u) {
+        std::copy(bytes.begin(), bytes.end(), out.begin());
+    }
+    return out;
+}
+
+/// @brief Compare every field of two signed EIP-2930 transactions.
+void expect_same_signed_eip2930(
+    const Signed<TxEip2930>& actual,
+    const Signed<TxEip2930>& expected
+) {
+    EXPECT_EQ(actual.tx.chain_id, expected.tx.chain_id);
+    EXPECT_EQ(actual.tx.nonce, expected.tx.nonce);
+    EXPECT_EQ(actual.tx.gas_price, expected.tx.gas_price);
+    EXPECT_EQ(actual.tx.gas_limit, expected.tx.gas_limit);
+    EXPECT_EQ(actual.tx.to.address, expected.tx.to.address);
+    EXPECT_EQ(actual.tx.value, expected.tx.value);
+    EXPECT_EQ(actual.tx.input, expected.tx.input);
+    ASSERT_EQ(actual.tx.access_list.size(), expected.tx.access_list.size());
+    for (std::size_t i = 0; i < expected.tx.access_list.size(); ++i) {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(
+            actual.tx.access_list[i].address,
+            expected.tx.access_list[i].address
+        );
+        ASSERT_EQ(
+            actual.tx.access_list[i].storage_keys.size(),
+            expected.tx.access_list[i].storage_keys.size()
+        );
+        for (std::size_t k = 0; k < expected.tx.access_list[i].storage_keys.size(); ++k) {
+            EXPECT_EQ(
+                actual.tx.access_list[i].storage_keys[k],
+                expected.tx.access_list[i].storage_keys[k]
+            );
+        }
+    }
+    EXPECT_EQ(actual.signature.y_parity, expected.signature.y_parity);
+    EXPECT_EQ(actual.signature.r, expected.signature.r);
+    EXPECT_EQ(actual.signature.s, expected.signature.s);
+}
+
+/// @brief Build an EIP-2930 envelope with eleven known-valid fields.
+std::vector<rlp::Item> base_eip2930_fields() {
+    return {
+        rlp::Item{Bytes{0x01}},               // chain_id = 1
+        rlp::Item{Bytes{}},                   // nonce = 0
+        rlp::Item{Bytes{0x01}},               // gas_price = 1
+        rlp::Item{Bytes{0x02}},               // gas_limit = 2
+        rlp::Item{Bytes(20, std::uint8_t{0})},// to = zero address
+        rlp::Item{Bytes{0x03}},               // value = 3
+        rlp::Item{Bytes{}},                   // input = empty
+        rlp::Item{std::vector<rlp::Item>{}},  // access_list = []
+        rlp::Item{Bytes{}},                   // y_parity = 0
+        rlp::Item{Bytes{0x01}},               // r = 1
+        rlp::Item{Bytes{0x01}},               // s = 1
+    };
+}
+
+/// @brief Wrap an EIP-2930 field list in a typed envelope.
+Bytes envelope_from_fields(const std::vector<rlp::Item>& fields) {
+    Bytes out{0x01};
+    const Bytes payload = rlp::encode(rlp::Item{fields});
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+}
+
+/// @brief Sign an EIP-2930 payload deterministically with private key 1.
+Signed<TxEip2930> sign_with_key_one(TxEip2930 tx) {
+    const Bytes32 hash = signing_hash(tx);
+
+    secp256k1_context* ctx = secp256k1_context_create(
+        SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_VERIFY
+    );
+    EXPECT_NE(ctx, nullptr);
+
+    unsigned char seckey[32]{};
+    seckey[31] = 1;
+    secp256k1_ecdsa_recoverable_signature sig{};
+    EXPECT_EQ(
+        secp256k1_ecdsa_sign_recoverable(ctx, &sig, hash.data(), seckey, nullptr, nullptr),
+        1
+    );
+
+    unsigned char compact[64]{};
+    int recid = 0;
+    EXPECT_EQ(
+        secp256k1_ecdsa_recoverable_signature_serialize_compact(ctx, compact, &recid, &sig),
+        1
+    );
+    secp256k1_context_destroy(ctx);
+
+    Signature signature{};
+    signature.y_parity = recid != 0;
+    signature.r = intx::be::load<U256>(std::span<const std::uint8_t>{compact, 32});
+    signature.s = intx::be::load<U256>(std::span<const std::uint8_t>{compact + 32, 32});
+    return Signed<TxEip2930>{.tx = tx, .signature = signature};
 }
 
 } // namespace
@@ -938,7 +1044,432 @@ TEST(EncodeEip2930Differential, MatchesAlloyFixtures) {
 
         const Bytes expected = from_hex(tokens[11]);
         EXPECT_EQ(encode_transaction(TransactionSigned{signed_tx}), expected);
+
+        const auto decoded = decode_transaction(expected);
+        ASSERT_TRUE(decoded.has_value());
+        const auto* decoded_signed =
+            std::get_if<Signed<TxEip2930>>(&decoded.value());
+        ASSERT_NE(decoded_signed, nullptr);
+        expect_same_signed_eip2930(*decoded_signed, signed_tx);
         ++vectors;
     }
     EXPECT_GE(vectors, 1000u);
+}
+
+// ---------------------------------------------------------------------------
+// EIP-2930 decode tests
+// ---------------------------------------------------------------------------
+
+TEST(DecodeEip2930, KnownAnswerAlloyVector) {
+    const Bytes raw = from_hex(
+        "01f8610180010294"
+        "0000000000000000000000000000000000000000"
+        "03820102c080"
+        "a0840cfc572845f5786e702984c2a582528cad4b49b2a10b9db1be7fca90058565"
+        "a025e7109ceb98168d95b09b18bbf6b685130e0562f233877d492b94eee0c5b6d1"
+    );
+
+    const auto decoded = decode_transaction(raw);
+    ASSERT_TRUE(decoded.has_value());
+    const auto* signed_tx = std::get_if<Signed<TxEip2930>>(&decoded.value());
+    ASSERT_NE(signed_tx, nullptr);
+
+    EXPECT_EQ(signed_tx->tx.chain_id, 1u);
+    EXPECT_EQ(signed_tx->tx.nonce, 0u);
+    EXPECT_EQ(signed_tx->tx.gas_price, U256{1});
+    EXPECT_EQ(signed_tx->tx.gas_limit, 2u);
+    ASSERT_TRUE(signed_tx->tx.to.is_call());
+    EXPECT_EQ(signed_tx->tx.to.address.value(), Address{});
+    EXPECT_EQ(signed_tx->tx.value, U256{3});
+    EXPECT_EQ(signed_tx->tx.input, (Bytes{0x01, 0x02}));
+    EXPECT_TRUE(signed_tx->tx.access_list.empty());
+    EXPECT_FALSE(signed_tx->signature.y_parity);
+    EXPECT_EQ(
+        signed_tx->signature.r,
+        u256_from_hex("840cfc572845f5786e702984c2a582528cad4b49b2a10b9db1be7fca90058565")
+    );
+    EXPECT_EQ(
+        signed_tx->signature.s,
+        u256_from_hex("25e7109ceb98168d95b09b18bbf6b685130e0562f233877d492b94eee0c5b6d1")
+    );
+}
+
+TEST(DecodeTransaction, RejectsEnvelopeDispatchErrors) {
+    Bytes trailing = envelope_from_fields(base_eip2930_fields());
+    trailing.push_back(0x00);
+
+    struct Case {
+        const char* name;
+        Bytes raw;
+        DecodeError expected;
+    };
+
+    const std::vector<Case> cases{
+        {"empty", {}, DecodeError::Empty},
+        {"type 0x00", Bytes{0x00}, DecodeError::UnsupportedType},
+        {"type 0x7f", Bytes{0x7f}, DecodeError::UnsupportedType},
+        {"rlp string prefix", Bytes{0x80}, DecodeError::MalformedRlp},
+        {"rlp long string prefix", Bytes{0xbf, 0x00}, DecodeError::MalformedRlp},
+        {"reserved 0xff", Bytes{0xff}, DecodeError::UnsupportedType},
+        {"type byte only", Bytes{0x01}, DecodeError::MalformedRlp},
+        {"payload is not a list", Bytes{0x01, 0x80}, DecodeError::MalformedRlp},
+        {"trailing bytes after payload", trailing, DecodeError::MalformedRlp},
+    };
+
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.name);
+        const auto decoded = decode_transaction(c.raw);
+        ASSERT_FALSE(decoded.has_value());
+        EXPECT_EQ(decoded.error(), c.expected);
+    }
+}
+
+TEST(DecodeTransaction, NotImplementedTypesThrow) {
+    EXPECT_THROW(
+        static_cast<void>(decode_transaction(Bytes{0xc0})),
+        std::logic_error
+    );
+    EXPECT_THROW(
+        static_cast<void>(decode_transaction(Bytes{0x02, 0xc0})),
+        std::logic_error
+    );
+    EXPECT_THROW(
+        static_cast<void>(decode_transaction(Bytes{0x03, 0xc0})),
+        std::logic_error
+    );
+    EXPECT_THROW(
+        static_cast<void>(decode_transaction(Bytes{0x04, 0xc0})),
+        std::logic_error
+    );
+}
+
+TEST(DecodeEip2930, RejectsWrongFieldCount) {
+    std::vector<rlp::Item> ten = base_eip2930_fields();
+    ten.pop_back();
+    const auto decoded_ten = decode_transaction(envelope_from_fields(ten));
+    ASSERT_FALSE(decoded_ten.has_value());
+    EXPECT_EQ(decoded_ten.error(), DecodeError::WrongFieldCount);
+
+    std::vector<rlp::Item> twelve = base_eip2930_fields();
+    twelve.push_back(rlp::Item{Bytes{}});
+    const auto decoded_twelve = decode_transaction(envelope_from_fields(twelve));
+    ASSERT_FALSE(decoded_twelve.has_value());
+    EXPECT_EQ(decoded_twelve.error(), DecodeError::WrongFieldCount);
+}
+
+TEST(DecodeEip2930, RejectsMalformedFields) {
+    const rlp::Item empty_keys{std::vector<rlp::Item>{}};
+
+    const std::vector<rlp::Item> entry_one_field{
+        rlp::Item{Bytes(20, std::uint8_t{0})}
+    };
+    const std::vector<rlp::Item> entry_three_fields{
+        rlp::Item{Bytes(20, std::uint8_t{0})},
+        rlp::Item{std::vector<rlp::Item>{}},
+        rlp::Item{Bytes{}},
+    };
+    const std::vector<rlp::Item> entry_short_address{
+        rlp::Item{Bytes(19, std::uint8_t{0})},
+        empty_keys,
+    };
+    const std::vector<rlp::Item> entry_keys_not_list{
+        rlp::Item{Bytes(20, std::uint8_t{0})},
+        rlp::Item{Bytes{}},
+    };
+    const std::vector<rlp::Item> entry_short_key{
+        rlp::Item{Bytes(20, std::uint8_t{0})},
+        rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{Bytes(31, std::uint8_t{0})}
+        }},
+    };
+
+    struct Case {
+        const char* name;
+        std::size_t index;
+        rlp::Item replacement;
+        DecodeError expected;
+    };
+
+    const std::vector<Case> cases{
+        {"chain_id leading zero", 0, rlp::Item{Bytes{0x00}}, DecodeError::InvalidField},
+        {"chain_id 9 bytes", 0, rlp::Item{Bytes(9, std::uint8_t{1})}, DecodeError::Overflow},
+        {"chain_id list", 0, rlp::Item{std::vector<rlp::Item>{}}, DecodeError::InvalidField},
+        {"nonce leading zero", 1, rlp::Item{Bytes{0x00, 0x01}}, DecodeError::InvalidField},
+        {"gas_price leading zero", 2, rlp::Item{Bytes{0x00, 0x01}}, DecodeError::InvalidField},
+        {"gas_price 33 bytes", 2, rlp::Item{Bytes(33, std::uint8_t{1})}, DecodeError::Overflow},
+        {"gas_limit 9 bytes", 3, rlp::Item{Bytes(9, std::uint8_t{1})}, DecodeError::Overflow},
+        {"to 19 bytes", 4, rlp::Item{Bytes(19, std::uint8_t{0})}, DecodeError::InvalidField},
+        {"to 21 bytes", 4, rlp::Item{Bytes(21, std::uint8_t{0})}, DecodeError::InvalidField},
+        {"to list", 4, rlp::Item{std::vector<rlp::Item>{}}, DecodeError::InvalidField},
+        {"value 33 bytes", 5, rlp::Item{Bytes(33, std::uint8_t{1})}, DecodeError::Overflow},
+        {"value list", 5, rlp::Item{std::vector<rlp::Item>{}}, DecodeError::InvalidField},
+        {"input list", 6, rlp::Item{std::vector<rlp::Item>{}}, DecodeError::InvalidField},
+        {"access_list string", 7, rlp::Item{Bytes{}}, DecodeError::InvalidField},
+        {"access entry string", 7, rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{Bytes{}}
+        }}, DecodeError::InvalidField},
+        {"access entry one field", 7, rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{entry_one_field}
+        }}, DecodeError::InvalidField},
+        {"access entry three fields", 7, rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{entry_three_fields}
+        }}, DecodeError::InvalidField},
+        {"access address 19 bytes", 7, rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{entry_short_address}
+        }}, DecodeError::InvalidField},
+        {"access keys not list", 7, rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{entry_keys_not_list}
+        }}, DecodeError::InvalidField},
+        {"access key 31 bytes", 7, rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{entry_short_key}
+        }}, DecodeError::InvalidField},
+        {"y_parity 0x00", 8, rlp::Item{Bytes{0x00}}, DecodeError::InvalidField},
+        {"y_parity 0x02", 8, rlp::Item{Bytes{0x02}}, DecodeError::InvalidField},
+        {"y_parity 27", 8, rlp::Item{Bytes{27}}, DecodeError::InvalidField},
+        {"y_parity two bytes", 8, rlp::Item{Bytes{0x00, 0x01}}, DecodeError::InvalidField},
+        {"r leading zero", 9, rlp::Item{Bytes{0x00, 0x01}}, DecodeError::InvalidField},
+        {"r 33 bytes", 9, rlp::Item{Bytes(33, std::uint8_t{1})}, DecodeError::Overflow},
+        {"r list", 9, rlp::Item{std::vector<rlp::Item>{}}, DecodeError::InvalidField},
+        {"s leading zero", 10, rlp::Item{Bytes{0x00, 0x01}}, DecodeError::InvalidField},
+        {"s 33 bytes", 10, rlp::Item{Bytes(33, std::uint8_t{1})}, DecodeError::Overflow},
+    };
+
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.name);
+        std::vector<rlp::Item> fields = base_eip2930_fields();
+        fields[c.index] = c.replacement;
+        const auto decoded = decode_transaction(envelope_from_fields(fields));
+        ASSERT_FALSE(decoded.has_value());
+        EXPECT_EQ(decoded.error(), c.expected);
+    }
+}
+
+TEST(DecodeEip2930, AcceptsBoundaryValues) {
+    const std::vector<rlp::Item> entry{
+        rlp::Item{Bytes(20, std::uint8_t{0})},
+        rlp::Item{std::vector<rlp::Item>{
+            rlp::Item{Bytes(32, std::uint8_t{0})}
+        }},
+    };
+    const std::vector<rlp::Item> fields{
+        rlp::Item{Bytes(8, std::uint8_t{0xff})},   // chain_id = u64 max
+        rlp::Item{Bytes(8, std::uint8_t{0xff})},   // nonce = u64 max
+        rlp::Item{Bytes(32, std::uint8_t{0xff})},  // gas_price = u256 max
+        rlp::Item{Bytes(8, std::uint8_t{0xff})},   // gas_limit = u64 max
+        rlp::Item{Bytes{}},                        // to = create
+        rlp::Item{Bytes{}},                        // value = 0
+        rlp::Item{Bytes{}},                        // input = empty
+        rlp::Item{std::vector<rlp::Item>{rlp::Item{entry}}},
+        rlp::Item{Bytes{0x01}},                    // y_parity = 1
+        rlp::Item{Bytes{}},                        // r = 0 (structurally valid)
+        rlp::Item{Bytes{}},                        // s = 0 (structurally valid)
+    };
+
+    const auto decoded = decode_transaction(envelope_from_fields(fields));
+    ASSERT_TRUE(decoded.has_value());
+    const auto* signed_tx = std::get_if<Signed<TxEip2930>>(&decoded.value());
+    ASSERT_NE(signed_tx, nullptr);
+
+    EXPECT_EQ(signed_tx->tx.chain_id, std::numeric_limits<U64>::max());
+    EXPECT_EQ(signed_tx->tx.nonce, std::numeric_limits<U64>::max());
+    EXPECT_EQ(signed_tx->tx.gas_price, u256_from_hex(std::string(64, 'f')));
+    EXPECT_EQ(signed_tx->tx.gas_limit, std::numeric_limits<U64>::max());
+    EXPECT_TRUE(signed_tx->tx.to.is_create());
+    EXPECT_EQ(signed_tx->tx.value, U256{0});
+    EXPECT_TRUE(signed_tx->tx.input.empty());
+    ASSERT_EQ(signed_tx->tx.access_list.size(), 1u);
+    EXPECT_EQ(signed_tx->tx.access_list[0].address, Address{});
+    ASSERT_EQ(signed_tx->tx.access_list[0].storage_keys.size(), 1u);
+    EXPECT_EQ(signed_tx->tx.access_list[0].storage_keys[0], Bytes32{});
+    EXPECT_TRUE(signed_tx->signature.y_parity);
+    EXPECT_EQ(signed_tx->signature.r, U256{0});
+    EXPECT_EQ(signed_tx->signature.s, U256{0});
+}
+
+// ---------------------------------------------------------------------------
+// EIP-2930 signing hash tests (expected digests computed independently with
+// cast keccak over the hand-built unsigned preimages)
+// ---------------------------------------------------------------------------
+
+TEST(SigningHashEip2930, KnownAnswerSimple) {
+    TxEip2930 tx{};
+    tx.chain_id = 1;
+    tx.nonce = 0;
+    tx.gas_price = 1;
+    tx.gas_limit = 2;
+    tx.to = TxKind::call(Address{});
+    tx.value = 3;
+    tx.input = Bytes{0x01, 0x02};
+    tx.access_list = {};
+
+    EXPECT_EQ(
+        signing_hash(tx),
+        bytes32_from_hex(
+            "59a1653dd4f16306fd77c9ae8f5fb0e0b5160f355e593503498f0b761ce67721"
+        )
+    );
+}
+
+TEST(SigningHashEip2930, KnownAnswerWithAccessList) {
+    Bytes32 key{};
+    key.fill(0xbb);
+
+    TxEip2930 tx{};
+    tx.chain_id = 1;
+    tx.nonce = 2;
+    tx.gas_price = 3;
+    tx.gas_limit = 4;
+    tx.to = TxKind::call(
+        address_from_hex("1112131415161718191a1b1c1d1e1f2021222324")
+    );
+    tx.value = 6;
+    tx.input = Bytes{0xaa, 0xbb};
+    tx.access_list = {
+        AccessListEntry{
+            .address = address_from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            .storage_keys = {key},
+        },
+    };
+
+    EXPECT_EQ(
+        signing_hash(tx),
+        bytes32_from_hex(
+            "a5f875697d2ec95e724510948915aad3dc4c2770730d17de259e0a9c344e2f34"
+        )
+    );
+}
+
+// ---------------------------------------------------------------------------
+// EIP-2930 sender recovery tests
+// ---------------------------------------------------------------------------
+
+TEST(RecoverSenderEip2930, KnownAnswerFromExternalSignature) {
+    // Signature produced by `cast wallet sign --no-hash --private-key 1`
+    // over the KnownAnswerSimple signing hash.
+    TxEip2930 tx{};
+    tx.chain_id = 1;
+    tx.nonce = 0;
+    tx.gas_price = 1;
+    tx.gas_limit = 2;
+    tx.to = TxKind::call(Address{});
+    tx.value = 3;
+    tx.input = Bytes{0x01, 0x02};
+
+    Signed<TxEip2930> signed_tx{};
+    signed_tx.tx = tx;
+    signed_tx.signature.y_parity = false;
+    signed_tx.signature.r = u256_from_hex(
+        "5127325c329c2445653fa9fa0cb656ef54e03703be117c1122b631b77a05ae8c"
+    );
+    signed_tx.signature.s = u256_from_hex(
+        "28efb209b2ea6840c02ffcd2f943c09f860512d319268e630ac731f46a65f954"
+    );
+
+    const auto sender = recover_sender(signed_tx);
+    ASSERT_TRUE(sender.has_value());
+    EXPECT_EQ(sender.value(), address_from_hex("7e5f4552091a69125d5dfcb7b8c2659029395bdf"));
+}
+
+TEST(RecoverSenderEip2930, SignsAndRecoversKeyOne) {
+    TxEip2930 tx{};
+    tx.chain_id = 1;
+    tx.nonce = 7;
+    tx.gas_price = 9;
+    tx.gas_limit = 21000;
+    tx.to = TxKind::call(
+        address_from_hex("1112131415161718191a1b1c1d1e1f2021222324")
+    );
+    tx.value = 5;
+    tx.input = Bytes{0xde, 0xad};
+    Bytes32 key{};
+    key.fill(0xcd);
+    tx.access_list = {
+        AccessListEntry{
+            .address = address_from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            .storage_keys = {key},
+        },
+    };
+
+    const Signed<TxEip2930> signed_tx = sign_with_key_one(tx);
+    const auto sender = recover_sender(signed_tx);
+    ASSERT_TRUE(sender.has_value());
+    EXPECT_EQ(sender.value(), address_from_hex("7e5f4552091a69125d5dfcb7b8c2659029395bdf"));
+}
+
+TEST(RecoverSenderEip2930, RejectsHighS) {
+    TxEip2930 tx{};
+    tx.chain_id = 1;
+    tx.gas_price = 1;
+    tx.gas_limit = 21000;
+    tx.to = TxKind::create();
+
+    Signed<TxEip2930> signed_tx = sign_with_key_one(tx);
+    const U256 order = u256_from_hex(
+        "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+    );
+    ASSERT_LT(signed_tx.signature.s, order);
+    ASSERT_GT(signed_tx.signature.s, U256{0});
+    signed_tx.signature.s = order - signed_tx.signature.s;
+    signed_tx.signature.y_parity = !signed_tx.signature.y_parity;
+
+    const auto sender = recover_sender(signed_tx);
+    ASSERT_FALSE(sender.has_value());
+    EXPECT_EQ(sender.error(), SignatureError::HighS);
+}
+
+TEST(RecoverSenderEip2930, RejectsZeroAndOutOfRangeScalars) {
+    TxEip2930 tx{};
+    tx.chain_id = 1;
+    tx.gas_price = 1;
+    tx.gas_limit = 21000;
+    tx.to = TxKind::create();
+    const Signed<TxEip2930> valid = sign_with_key_one(tx);
+
+    Signed<TxEip2930> zero_r = valid;
+    zero_r.signature.r = 0;
+    auto result = recover_sender(zero_r);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error(), SignatureError::InvalidSignature);
+
+    Signed<TxEip2930> zero_s = valid;
+    zero_s.signature.s = 0;
+    result = recover_sender(zero_s);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error(), SignatureError::InvalidSignature);
+
+    Signed<TxEip2930> r_at_order = valid;
+    r_at_order.signature.r = u256_from_hex(
+        "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+    );
+    result = recover_sender(r_at_order);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error(), SignatureError::InvalidSignature);
+}
+
+// ---------------------------------------------------------------------------
+// Decode/encode fuzz round-trip: every encoded signed tx must decode back and
+// re-encode to the exact same envelope bytes.
+// ---------------------------------------------------------------------------
+
+TEST(DecodeEip2930Fuzz, EncodeDecodeReencodeMatches) {
+    Rng rng(0xDEC0DE1234567890ULL);
+    constexpr int iterations = 2000;
+
+    for (int iter = 0; iter < iterations; ++iter) {
+        SCOPED_TRACE("iteration " + std::to_string(iter));
+
+        const Signed<TxEip2930> signed_tx = random_tx(rng);
+        const Bytes encoded = encode_transaction(TransactionSigned{signed_tx});
+
+        const auto decoded = decode_transaction(encoded);
+        ASSERT_TRUE(decoded.has_value());
+        const auto* decoded_signed =
+            std::get_if<Signed<TxEip2930>>(&decoded.value());
+        ASSERT_NE(decoded_signed, nullptr);
+        expect_same_signed_eip2930(*decoded_signed, signed_tx);
+        EXPECT_EQ(
+            encode_transaction(TransactionSigned{*decoded_signed}),
+            encoded
+        );
+    }
 }
