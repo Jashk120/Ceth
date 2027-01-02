@@ -60,6 +60,7 @@ add_subdirectory(libs/primitives)
 add_subdirectory(libs/rlp)
 add_subdirectory(libs/crypto)
 add_subdirectory(libs/tx)
+add_subdirectory(libs/state)
 
 # A tiny executable so there is always something runnable in the skeleton.
 # It prints std::print/std::expected working — a toolchain smoke check,
