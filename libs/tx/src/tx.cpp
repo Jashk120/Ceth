@@ -3,6 +3,7 @@
  * @brief Ethereum transaction (EIP-2718 envelope) RLP codec implementation.
  */
 
+#include <be.hpp>
 #include <crypto.hpp>
 #include <rlp.hpp>
 #include <tx.hpp>
@@ -68,33 +69,6 @@ namespace tx {
         }
 
         /*
-         * @brief Convert an integer to its minimal big-endian bytes.
-         *
-         * RLP encodes integers with no leading zero bytes, and encodes
-         * zero as the empty byte string.
-         *
-         * @param value Integer to convert.
-         * @return Minimal big-endian bytes (empty for zero).
-         */
-        rlp::Bytes minimal_be(U256 value) {
-            std::uint8_t big_endian[32];
-
-            intx::be::store(big_endian, value); // writing the binary representation of value into the big_endian array.
-
-            // Drop leading zero bytes; zero becomes the empty string.
-            std::size_t start = 0;
-
-            while (start < sizeof(big_endian) && big_endian[start] == 0) {
-                ++start;
-            }
-
-            return rlp::Bytes(
-                big_endian + start, //skip the 0 bytes
-                big_endian + sizeof(big_endian) //till the last byte of big_endian.
-            );
-        }
-
-        /*
          * @brief Encode a recipient field (`TxKind`).
          *
          * Contract creation (nullopt address) encodes as the empty byte
@@ -126,12 +100,12 @@ namespace tx {
             std::vector<rlp::Item> fields;
             fields.reserve(8);
 
-            fields.push_back(rlp::Item{minimal_be(U256{t.chain_id})});
-            fields.push_back(rlp::Item{minimal_be(U256{t.nonce})});
-            fields.push_back(rlp::Item{minimal_be(t.gas_price)});
-            fields.push_back(rlp::Item{minimal_be(U256{t.gas_limit})});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(U256{t.chain_id})});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(U256{t.nonce})});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(t.gas_price)});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(U256{t.gas_limit})});
             fields.push_back(encode_to(t.to));
-            fields.push_back(rlp::Item{minimal_be(t.value)});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(t.value)});
             fields.push_back(rlp::Item{t.input});
             fields.push_back(encode_access_list(t.access_list));
 
@@ -152,9 +126,9 @@ namespace tx {
             const auto& sig = signed_tx.signature;
 
             std::vector<rlp::Item> fields = eip2930_unsigned_fields(signed_tx.tx);
-            fields.push_back(rlp::Item{minimal_be(U256{sig.y_parity ? 1 : 0})});
-            fields.push_back(rlp::Item{minimal_be(sig.r)});
-            fields.push_back(rlp::Item{minimal_be(sig.s)});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(U256{sig.y_parity ? 1 : 0})});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(sig.r)});
+            fields.push_back(rlp::Item{primitives::to_minimal_be(sig.s)});
 
             return rlp::Item{std::move(fields)};
         }
@@ -180,11 +154,9 @@ namespace tx {
                 return std::unexpected(DecodeError::InvalidField);
             }
 
-            U64 value = 0;
-            for (const std::uint8_t byte : *bytes) {
-                value = (value << 8) | static_cast<U64>(byte);
-            }
-            return value;
+            return primitives::from_be<U64>(
+                std::span<const std::uint8_t>{bytes->data(), bytes->size()}
+            );
         }
 
         /*
@@ -211,7 +183,7 @@ namespace tx {
                 return U256{0};
             }
 
-            return intx::be::load<U256>(
+            return primitives::from_be<U256>(
                 std::span<const std::uint8_t>{bytes->data(), bytes->size()}
             );
         }
@@ -462,16 +434,8 @@ namespace tx {
     std::expected<Address, SignatureError> recover_sender(
         const Signed<TxEip2930>& signed_tx
     ) {
-        Bytes32 r_bytes{};
-        Bytes32 s_bytes{};
-        intx::be::store(
-            std::span<std::uint8_t, 32>{r_bytes},
-            signed_tx.signature.r
-        );
-        intx::be::store(
-            std::span<std::uint8_t, 32>{s_bytes},
-            signed_tx.signature.s
-        );
+        const Bytes32 r_bytes = primitives::to_be<U256>(signed_tx.signature.r);
+        const Bytes32 s_bytes = primitives::to_be<U256>(signed_tx.signature.s);
 
         const Bytes32 hash = signing_hash(signed_tx.tx);
         const auto recovered = crypto::recover_address(

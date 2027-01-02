@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <be.hpp>
 #include <rlp.hpp>
 
 #include "tx.hpp"
@@ -67,7 +68,7 @@ U256 u256_from_hex(std::string_view hex) {
     if (bytes.size() != 32u) {
         return U256{0};
     }
-    return intx::be::load<U256>(std::span<const std::uint8_t>{bytes});
+    return primitives::from_be<U256>(std::span<const std::uint8_t>{bytes});
 }
 
 /// @brief Decode a 20-byte hex string into an address.
@@ -100,7 +101,7 @@ U256 parse_u256_hex(std::string_view hex) {
     if (bytes.empty()) {
         return U256{0};
     }
-    return intx::be::load<U256>(std::span<const std::uint8_t>{bytes});
+    return primitives::from_be<U256>(std::span<const std::uint8_t>{bytes});
 }
 
 /// @brief Extract an RLP string payload, failing the test if the item is a list.
@@ -295,8 +296,8 @@ Signed<TxEip2930> sign_with_key_one(TxEip2930 tx) {
 
     Signature signature{};
     signature.y_parity = recid != 0;
-    signature.r = intx::be::load<U256>(std::span<const std::uint8_t>{compact, 32});
-    signature.s = intx::be::load<U256>(std::span<const std::uint8_t>{compact + 32, 32});
+    signature.r = primitives::from_be<U256>(std::span<const std::uint8_t>{compact, 32});
+    signature.s = primitives::from_be<U256>(std::span<const std::uint8_t>{compact + 32, 32});
     return Signed<TxEip2930>{.tx = tx, .signature = signature};
 }
 
@@ -787,17 +788,17 @@ U256 random_u256(Rng& rng) {
         for (std::size_t i = zero_prefix; i < bytes.size(); ++i) {
             bytes[i] = static_cast<std::uint8_t>(rng.next() >> 56);
         }
-        return intx::be::load<U256>(std::span<const std::uint8_t>{bytes});
+        return primitives::from_be<U256>(std::span<const std::uint8_t>{bytes});
     }
     case 8: {
         bytes[31] = static_cast<std::uint8_t>(rng.next() >> 56);
-        return intx::be::load<U256>(std::span<const std::uint8_t>{bytes});
+        return primitives::from_be<U256>(std::span<const std::uint8_t>{bytes});
     }
     default: {
         for (auto& byte : bytes) {
             byte = static_cast<std::uint8_t>(rng.next() >> 56);
         }
-        return intx::be::load<U256>(std::span<const std::uint8_t>{bytes});
+        return primitives::from_be<U256>(std::span<const std::uint8_t>{bytes});
     }
     }
 }
@@ -910,7 +911,7 @@ void expect_integer_item(
     }
     const U256 decoded = raw.empty()
         ? U256{0}
-        : intx::be::load<U256>(std::span<const std::uint8_t>{raw});
+        : primitives::from_be<U256>(std::span<const std::uint8_t>{raw});
     EXPECT_EQ(decoded, expected);
 }
 
